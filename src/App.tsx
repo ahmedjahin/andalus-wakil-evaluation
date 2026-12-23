@@ -2,15 +2,25 @@ import { useEffect, useMemo, useState } from 'react';
 import { supabase, isConfigured } from './supabaseClient';
 import { COMPETENCIES } from './items';
 
-type Role = 'admin' | 'manager' | 'wakil';
+type Role = 'admin' | 'general_manager' | 'manager' | 'wakil';
 interface Profile { id: string; email: string; full_name: string; requested_role: string; role: Role; status: string; stage: string; section: string; }
 interface EvalRow { id: string; wakil_id: string; evaluator_id: string; kind: string; term: number; year: string; scores: number[]; notes: string; status: string; }
 interface Kpi { id: string; wakil_id: string; year: string; name: string; target: number | null; achieved_term1: number | null; achieved_term2: number | null; }
 const STAGES = ['رياض أطفال', 'ابتدائي', 'متوسط', 'ثانوي'];
 const SECTIONS = ['أهلي بنين', 'أهلي بنات', 'عالمي بنين', 'عالمي بنات'];
-const ROLE_AR: Record<string, string> = { admin: 'أدمن', manager: 'مدير مرحلة', wakil: 'وكيل' };
+const ROLE_AR: Record<string, string> = { admin: 'أدمن', general_manager: 'مدير عام', manager: 'مدير مرحلة', wakil: 'وكيل' };
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const pct = (n: number | null) => (n === null ? '—' : n.toFixed(1) + '%');
+
+
+const Icon = ({ d }: { d: string }) => (<span className="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg></span>);
+const P = {
+  chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+  users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
+  target: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
+  star: 'M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21 7 14.2 2 9.3l6.9-1Z',
+  award: 'M12 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM8.5 14 7 22l5-3 5 3-1.5-8',
+};
 
 export default function App() {
   const [user, setUser] = useState<any>(null);
@@ -51,7 +61,7 @@ export default function App() {
   useEffect(() => { if (user) loadAll(user.id); }, [term, year]);
 
   const wakils = profiles.filter((p) => p.role === 'wakil' && p.status === 'active');
-  const myWakils = profile?.role === 'admin' ? wakils : wakils.filter((w) => w.stage === profile?.stage && w.section === profile?.section);
+  const myWakils = (profile?.role === 'admin' || profile?.role === 'general_manager') ? wakils : wakils.filter((w) => w.stage === profile?.stage && w.section === profile?.section);
   const evalOf = (wakilId: string, kind: string) => evals.find((e) => e.wakil_id === wakilId && e.kind === kind && e.term === term && e.year === year);
   const finalOf = (wakilId: string) => {
     const s = evalOf(wakilId, 'self'); const m = evalOf(wakilId, 'manager');
@@ -169,7 +179,7 @@ export default function App() {
   let idx = -1;
   const evalForm = (kind: 'self' | 'manager') => (
     <section className="card">
-      <h2>{kind === 'self' ? 'التقييم الذاتي' : 'تقييم المدير المباشر'} — الفصل {term === 1 ? 'الأول' : 'الثاني'} {year}</h2>
+      <h2><Icon d={P.star} />{kind === 'self' ? 'التقييم الذاتي' : 'تقييم المدير المباشر'} — الفصل {term === 1 ? 'الأول' : 'الثاني'} {year}</h2>
       {COMPETENCIES.map((c) => (
         <div key={c.competency}><h3>{c.category} — {c.competency}</h3>
           {c.items.map((item) => { idx++; const i = idx; return (
@@ -201,32 +211,32 @@ export default function App() {
         {msg && <span className="msg">{msg}</span>}
       </div>
 
-      {profile.role === 'admin' && <>
+      {(profile.role === 'admin' || profile.role === 'general_manager') && <>
         <div className="counters">
           <div><b>{counters.wakils}</b><span>وكيل مفعّل</span></div>
           <div><b>{counters.selfDone}</b><span>أكمل الذاتي</span></div>
           <div><b>{counters.mgrDone}</b><span>أكمل المدير</span></div>
           <div><b>{counters.pending}</b><span>بانتظار التفعيل</span></div>
         </div>
-        <section className="card"><h2>الحسابات والصلاحيات</h2>
+        <section className="card"><h2><Icon d={P.users} />الحسابات والصلاحيات</h2>
           <table><thead><tr><th>الاسم</th><th>البريد</th><th>طلب</th><th>الدور</th><th>الحالة</th><th>المرحلة</th><th>القسم</th><th>إجراءات</th></tr></thead>
           <tbody>{profiles.map((p) => <tr key={p.id}>
             <td>{p.full_name}</td><td>{p.email}</td><td>{ROLE_AR[p.requested_role]}</td>
-            <td><select value={p.role} disabled={p.id === profile.id} onChange={(e) => adminUpdate(p, { role: e.target.value as Role })}>
-              <option value="wakil">وكيل</option><option value="manager">مدير مرحلة</option><option value="admin">أدمن</option></select></td>
+            <td><select value={p.role} disabled={p.id === profile.id || profile.role !== 'admin'} onChange={(e) => adminUpdate(p, { role: e.target.value as Role })}>
+              <option value="wakil">وكيل</option><option value="manager">مدير مرحلة</option><option value="general_manager">مدير عام</option><option value="admin">أدمن</option></select></td>
             <td>{p.status === 'active' ? 'مفعّل' : p.status === 'frozen' ? 'مجمّد' : 'بانتظار التفعيل'}</td>
-            <td><select value={p.stage} onChange={(e) => adminUpdate(p, { stage: e.target.value })}>{STAGES.map((s) => <option key={s}>{s}</option>)}</select></td>
-            <td><select value={p.section} onChange={(e) => adminUpdate(p, { section: e.target.value })}>{SECTIONS.map((s) => <option key={s}>{s}</option>)}</select></td>
+            <td><select value={p.stage} disabled={profile.role !== 'admin'} onChange={(e) => adminUpdate(p, { stage: e.target.value })}>{STAGES.map((s) => <option key={s}>{s}</option>)}</select></td>
+            <td><select value={p.section} disabled={profile.role !== 'admin'} onChange={(e) => adminUpdate(p, { section: e.target.value })}>{SECTIONS.map((s) => <option key={s}>{s}</option>)}</select></td>
             <td className="row">
-              {p.status !== 'active' && <button onClick={() => adminUpdate(p, { status: 'active' })}>تفعيل</button>}
-              {p.status === 'active' && p.id !== profile.id && <button onClick={() => adminUpdate(p, { status: 'frozen' })}>تجميد</button>}
-              {p.id !== profile.id && <button onClick={async () => { if (confirm('حذف الحساب؟')) { await supabase?.from('profiles').delete().eq('id', p.id); loadAll(profile.id); } }}>حذف</button>}
+              {profile.role === 'admin' && p.status !== 'active' && <button onClick={() => adminUpdate(p, { status: 'active' })}>تفعيل</button>}
+              {profile.role === 'admin' && p.status === 'active' && p.id !== profile.id && <button onClick={() => adminUpdate(p, { status: 'frozen' })}>تجميد</button>}
+              {profile.role === 'admin' && p.id !== profile.id && <button onClick={async () => { if (confirm('حذف الحساب؟')) { await supabase?.from('profiles').delete().eq('id', p.id); loadAll(profile.id); } }}>حذف</button>}
             </td></tr>)}</tbody></table>
         </section>
       </>}
 
-      {(profile.role === 'admin' || profile.role === 'manager') && <>
-        <section className="card"><h2>نتائج الوكلاء {profile.role === 'manager' ? 'في نطاقك' : ''}</h2>
+      {(profile.role === 'admin' || profile.role === 'general_manager' || profile.role === 'manager') && <>
+        <section className="card"><h2><Icon d={P.chart} />نتائج الوكلاء {profile.role === 'manager' ? 'في نطاقك' : ''}</h2>
           <button onClick={exportCSV}>تصدير Excel/CSV</button>
           <table><thead><tr><th>الوكيل</th><th>المرحلة</th><th>القسم</th><th>الذاتي</th><th>المدير</th><th>النتيجة النهائية</th><th></th></tr></thead>
           <tbody>{myWakils.map((w) => { const s = evalOf(w.id, 'self'); const m = evalOf(w.id, 'manager'); return <tr key={w.id}>
@@ -234,12 +244,12 @@ export default function App() {
             <td>{s ? avg(s.scores.filter(Boolean))?.toFixed(2) : '—'}</td>
             <td>{m ? avg(m.scores.filter(Boolean))?.toFixed(2) + (m.status === 'approved' ? ' ✓' : '') : '—'}</td>
             <td><b>{pct(finalOf(w.id))}</b></td>
-            <td className="row"><button onClick={() => { setTargetWakil(w.id); const ev = evalOf(w.id, 'manager'); setScores(ev ? [...ev.scores] : Array(36).fill(0)); setNotes(ev?.notes || ''); }}>تقييم</button>
-            {m && m.status !== 'approved' && <button onClick={() => approveEval(m)}>اعتماد</button>}</td></tr>; })}</tbody></table>
+            <td className="row">{profile.role !== 'general_manager' && <button onClick={() => { setTargetWakil(w.id); const ev = evalOf(w.id, 'manager'); setScores(ev ? [...ev.scores] : Array(36).fill(0)); setNotes(ev?.notes || ''); }}>تقييم</button>}
+            {profile.role === 'admin' && m && m.status !== 'approved' && <button onClick={() => approveEval(m)}>اعتماد</button>}</td></tr>; })}</tbody></table>
         </section>
         {targetWakil && <>
           {evalForm('manager')}
-          <section className="card"><h2>مؤشرات الأداء KPIs</h2>
+          <section className="card"><h2><Icon d={P.target} />مؤشرات الأداء KPIs</h2>
             <div className="row">
               <input placeholder="المؤشر" value={kpiForm.name} onChange={(e) => setKpiForm({ ...kpiForm, name: e.target.value })} />
               <input placeholder="المستهدف" type="number" value={kpiForm.target} onChange={(e) => setKpiForm({ ...kpiForm, target: e.target.value })} />
@@ -257,7 +267,7 @@ export default function App() {
       </>}
 
       {profile.role === 'wakil' && <>
-        <section className="card"><h2>نتيجتي</h2>
+        <section className="card"><h2><Icon d={P.award} />نتيجتي</h2>
           <p>متوسط تقييمي الذاتي: {myResult?.self_avg ? Number(myResult.self_avg).toFixed(2) : 'لم يُدخل بعد'}</p>
           <p>تقييم المدير: {myResult?.manager_done ? (myResult.approved ? 'تم واعتُمد' : 'تم وبانتظار الاعتماد') : 'لم يتم بعد'}</p>
           <p className="big">النتيجة النهائية المرجحة: {myResult?.final_percent ? pct(Number(myResult.final_percent)) : 'تظهر بعد اعتماد تقييم المدير'}</p>
