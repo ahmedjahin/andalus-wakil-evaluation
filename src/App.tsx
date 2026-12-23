@@ -330,6 +330,29 @@ export default function App() {
         </>}
       </>}
 
+
+      {(profile.role === 'general_manager' || profile.role === 'admin') && (
+        <section className="card">
+          <h2><Icon d={P.star} />ورقة التقييم بالبنود — للاطلاع فقط</h2>
+          <div className="row">
+            <label>الوكيل <select value={targetWakil} onChange={(e) => setTargetWakil(e.target.value)}>
+              <option value="">اختر وكيلًا لعرض ورقة تقييمه</option>
+              {wakils.map((w) => <option key={w.id} value={w.id}>{w.full_name || w.email} — {w.stage} | {w.section}</option>)}
+            </select></label>
+            {targetWakil && <span className="msg">النتيجة النهائية المرجحة: {pct(finalOf(targetWakil))} (ذاتي 5% + مدير 95%) — الفصل {term === 1 ? 'الأول' : 'الثاني'} {year}</span>}
+          </div>
+          {targetWakil && (() => { let i = -1; const s = evalOf(targetWakil, 'self'); const m = evalOf(targetWakil, 'manager'); return (
+            <table><thead><tr><th>#</th><th>البند</th><th>الذاتي</th><th>المدير</th></tr></thead><tbody>
+              {COMPETENCIES.map((c) => (<>
+                <tr key={c.competency}><td colSpan={4} style={{ background: '#ddebf7', fontWeight: 800, color: '#004d9f', textAlign: 'right' }}>{c.category} — {c.competency}</td></tr>
+                {c.items.map((item) => { i++; const k = i; return (
+                  <tr key={k}><td>{k + 1}</td><td style={{ textAlign: 'right' }}>{item}</td>
+                  <td>{s?.scores[k] || '—'}</td><td><b>{m?.scores[k] || '—'}</b></td></tr>); })}
+              </>))}
+            </tbody></table>); })()}
+        </section>
+      )}
+
       {profile.role === 'wakil' && <>
         <section className="card"><h2><Icon d={P.award} />نتيجتي</h2>
           <p>متوسط تقييمي الذاتي: {myResult?.self_avg ? Number(myResult.self_avg).toFixed(2) : 'لم يُدخل بعد'}</p>
