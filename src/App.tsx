@@ -38,6 +38,10 @@ export default function App() {
   const [notes, setNotes] = useState('');
   const [myResult, setMyResult] = useState<any>(null);
   const [kpiForm, setKpiForm] = useState({ name: '', target: '', a1: '', a2: '' });
+  const [fStage, setFStage] = useState('الكل');
+  const [fSection, setFSection] = useState('الكل');
+  const [fSearch, setFSearch] = useState('');
+  const [fDone, setFDone] = useState('الكل');
 
   async function loadAll(uid: string) {
     if (!supabase) return;
@@ -62,6 +66,9 @@ export default function App() {
 
   const wakils = profiles.filter((p) => p.role === 'wakil' && p.status === 'active');
   const myWakils = (profile?.role === 'admin' || profile?.role === 'general_manager') ? wakils : wakils.filter((w) => w.stage === profile?.stage && w.section === profile?.section);
+  const filteredWakils = myWakils.filter((w) =>
+    (fStage === 'الكل' || w.stage === fStage) && (fSection === 'الكل' || w.section === fSection) &&
+    (!fSearch || (w.full_name || w.email).includes(fSearch)));
   const evalOf = (wakilId: string, kind: string) => evals.find((e) => e.wakil_id === wakilId && e.kind === kind && e.term === term && e.year === year);
   const finalOf = (wakilId: string) => {
     const s = evalOf(wakilId, 'self'); const m = evalOf(wakilId, 'manager');
@@ -112,6 +119,54 @@ export default function App() {
     if (!supabase || !profile) return;
     await supabase.from('evaluations').update({ status: 'approved' }).eq('id', ev.id); loadAll(profile.id);
   }
+  async function deleteEval(ev: EvalRow, label: string) {
+    if (!supabase || !profile) return;
+    if (!confirm('حذف ' + label + ' نهائيًا؟')) return;
+    const { error } = await supabase.from('evaluations').delete().eq('id', ev.id);
+    setMsg(error ? error.message : 'حُذف ' + label); loadAll(profile.id);
+  }
+  async function deleteKpi(k: Kpi) {
+    if (!supabase || !profile) return;
+    if (!confirm('حذف المؤشر «' + k.name + '» نهائيًا؟')) return;
+    const { error } = await supabase.from('kpis').delete().eq('id', k.id);
+    setMsg(error ? error.message : 'حُذف المؤشر'); loadAll(profile.id);
+  }
+  function exportPDF() {
+    const list = filteredWakils.filter((w) => fDone === 'الكل' || (fDone === 'مكتمل' ? (evalOf(w.id,'self') && evalOf(w.id,'manager')) : !(evalOf(w.id,'self') && evalOf(w.id,'manager'))));
+    const rows = list.map((w, i) => { const s = evalOf(w.id, 'self'); const m = evalOf(w.id, 'manager');
+      const f = finalOf(w.id);
+      return `<tr><td>${i+1}</td><td style="text-align:right;font-weight:700">${w.full_name || w.email}</td><td>${w.stage}</td><td>${w.section}</td>` +
+      `<td>${s ? avg(s.scores.filter(Boolean))?.toFixed(2) : '—'}</td><td>${m ? avg(m.scores.filter(Boolean))?.toFixed(2) : '—'}</td>` +
+      `<td style="font-weight:800;color:#0f2771">${f !== null ? f.toFixed(1) + '%' : '—'}</td>` +
+      `<td>${m?.status === 'approved' ? 'معتمد' : m ? 'بانتظار الاعتماد' : 'لم يكتمل'}</td></tr>`; }).join('');
+    const done = list.filter((w) => evalOf(w.id,'self') && evalOf(w.id,'manager')).length;
+    const finals = list.map((w) => finalOf(w.id)).filter((x): x is number => x !== null);
+    const overall = finals.length ? (finals.reduce((a,b)=>a+b,0)/finals.length).toFixed(1) + '%' : '—';
+    const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تقرير نتائج التقييم</title>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@700;800;900&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+    <style>@page{size:A4 landscape;margin:12mm}body{font-family:Tajawal,sans-serif;color:#14264f;margin:0}
+    .head{display:flex;align-items:center;gap:16px;border-bottom:4px solid #0f2771;padding-bottom:12px}
+    .head img{width:150px}h1{font-family:Cairo;color:#0f2771;margin:0;font-size:26px}.sub{color:#004d9f;font-weight:700;margin-top:4px}
+    .meta{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}.meta span{background:#eef6fc;border:1px solid #cfe4f4;border-radius:999px;padding:6px 14px;font-weight:700}
+    .cards{display:flex;gap:12px;margin:14px 0}.cards div{flex:1;text-align:center;border-radius:16px;padding:14px;color:#fff}
+    .cards b{display:block;font-size:30px;font-family:Cairo}
+    table{width:100%;border-collapse:collapse;font-size:14px}th{background:#0f2771;color:#fff;padding:10px 8px}
+    td{padding:9px 8px;border-bottom:1px solid #ddebf7;text-align:center}tr:nth-child(even) td{background:#f4f9fd}
+    .foot{margin-top:16px;color:#5b7295;font-size:12px;display:flex;justify-content:space-between}</style></head><body>
+    <div class="head"><img src="${location.origin}/logo.png"><div><h1>منصة التقييم - وثيقة الأداء</h1>
+    <div class="sub">تقرير نتائج تقييم الوكلاء — مدارس الأندلس</div></div></div>
+    <div class="meta"><span>الفصل: ${term === 1 ? 'الأول' : 'الثاني'}</span><span>العام الدراسي: ${year}</span>
+    <span>المرحلة: ${fStage}</span><span>القسم: ${fSection}</span><span>الحالة: ${fDone}</span>
+    <span>تاريخ التقرير: ${new Date().toLocaleDateString('ar-EG')}</span></div>
+    <div class="cards"><div style="background:#27448f"><b>${list.length}</b>وكيل في التقرير</div>
+    <div style="background:#2b6cb0"><b>${done}</b>اكتمل تقييمهم</div>
+    <div style="background:#3aa7c9"><b>${overall}</b>متوسط النتيجة النهائية</div></div>
+    <table><thead><tr><th>#</th><th>الوكيل</th><th>المرحلة</th><th>القسم</th><th>الذاتي 5%</th><th>المدير 95%</th><th>النتيجة النهائية</th><th>الحالة</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="8">لا توجد نتائج مطابقة للفلاتر</td></tr>'}</tbody></table>
+    <div class="foot"><span>النتيجة النهائية = التقييم الذاتي 5% + تقييم المدير المباشر 95%</span><span>منصة التقييم - وثيقة الأداء</span></div>
+    <script>window.onload=()=>setTimeout(()=>window.print(),600)</script></body></html>`;
+    const w2 = window.open('', '_blank'); if (w2) { w2.document.write(html); w2.document.close(); }
+  }
   async function addKpi() {
     if (!supabase || !profile || !targetWakil || !kpiForm.name) return;
     const { error } = await supabase.from('kpis').insert({
@@ -124,7 +179,7 @@ export default function App() {
   }
   function exportCSV() {
     const rows = [['الوكيل', 'المرحلة', 'القسم', 'الفصل', 'العام', 'متوسط الذاتي', 'متوسط المدير', 'النتيجة النهائية %']];
-    myWakils.forEach((w) => {
+    filteredWakils.forEach((w) => {
       const s = evalOf(w.id, 'self'); const m = evalOf(w.id, 'manager');
       rows.push([w.full_name || w.email, w.stage, w.section, String(term), year,
         s ? String(avg(s.scores.filter(Boolean))?.toFixed(2)) : '',
@@ -237,15 +292,24 @@ export default function App() {
 
       {(profile.role === 'admin' || profile.role === 'general_manager' || profile.role === 'manager') && <>
         <section className="card"><h2><Icon d={P.chart} />نتائج الوكلاء {profile.role === 'manager' ? 'في نطاقك' : ''}</h2>
-          <button onClick={exportCSV}>تصدير Excel/CSV</button>
+          <div className="row">
+            <input placeholder="بحث بالاسم" value={fSearch} onChange={(e) => setFSearch(e.target.value)} />
+            <label>المرحلة <select value={fStage} onChange={(e) => setFStage(e.target.value)}><option>الكل</option>{STAGES.map((s) => <option key={s}>{s}</option>)}</select></label>
+            <label>القسم <select value={fSection} onChange={(e) => setFSection(e.target.value)}><option>الكل</option>{SECTIONS.map((s) => <option key={s}>{s}</option>)}</select></label>
+            <label>الحالة <select value={fDone} onChange={(e) => setFDone(e.target.value)}><option>الكل</option><option>مكتمل</option><option>غير مكتمل</option></select></label>
+            <button className="primary" onClick={exportPDF}>تصدير PDF</button>
+            <button onClick={exportCSV}>تصدير Excel/CSV</button>
+          </div>
           <table><thead><tr><th>الوكيل</th><th>المرحلة</th><th>القسم</th><th>الذاتي</th><th>المدير</th><th>النتيجة النهائية</th><th></th></tr></thead>
-          <tbody>{myWakils.map((w) => { const s = evalOf(w.id, 'self'); const m = evalOf(w.id, 'manager'); return <tr key={w.id}>
+          <tbody>{filteredWakils.filter((w) => fDone === 'الكل' || (fDone === 'مكتمل' ? (evalOf(w.id,'self') && evalOf(w.id,'manager')) : !(evalOf(w.id,'self') && evalOf(w.id,'manager')))).map((w) => { const s = evalOf(w.id, 'self'); const m = evalOf(w.id, 'manager'); return <tr key={w.id}>
             <td>{w.full_name || w.email}</td><td>{w.stage}</td><td>{w.section}</td>
             <td>{s ? avg(s.scores.filter(Boolean))?.toFixed(2) : '—'}</td>
             <td>{m ? avg(m.scores.filter(Boolean))?.toFixed(2) + (m.status === 'approved' ? ' ✓' : '') : '—'}</td>
             <td><b>{pct(finalOf(w.id))}</b></td>
             <td className="row">{profile.role !== 'general_manager' && <button onClick={() => { setTargetWakil(w.id); const ev = evalOf(w.id, 'manager'); setScores(ev ? [...ev.scores] : Array(36).fill(0)); setNotes(ev?.notes || ''); }}>تقييم</button>}
-            {profile.role === 'admin' && m && m.status !== 'approved' && <button onClick={() => approveEval(m)}>اعتماد</button>}</td></tr>; })}</tbody></table>
+            {profile.role === 'admin' && m && m.status !== 'approved' && <button onClick={() => approveEval(m)}>اعتماد</button>}
+            {profile.role === 'admin' && s && <button onClick={() => deleteEval(s, 'التقييم الذاتي لـ' + (w.full_name || w.email))}>حذف الذاتي</button>}
+            {profile.role === 'admin' && m && <button onClick={() => deleteEval(m, 'تقييم المدير لـ' + (w.full_name || w.email))}>حذف المدير</button>}</td></tr>; })}</tbody></table>
         </section>
         {targetWakil && <>
           {evalForm('manager')}
@@ -257,11 +321,11 @@ export default function App() {
               <input placeholder="محقق فصل ثانٍ" type="number" value={kpiForm.a2} onChange={(e) => setKpiForm({ ...kpiForm, a2: e.target.value })} />
               <button className="primary" onClick={addKpi}>إضافة</button>
             </div>
-            <table><thead><tr><th>المؤشر</th><th>المستهدف</th><th>فصل أول</th><th>فصل ثانٍ</th><th>النسبة</th></tr></thead>
+            <table><thead><tr><th>المؤشر</th><th>المستهدف</th><th>فصل أول</th><th>فصل ثانٍ</th><th>النسبة</th><th></th></tr></thead>
             <tbody>{kpis.filter((k) => k.wakil_id === targetWakil && k.year === year).map((k) => {
               const got = (k.achieved_term1 || 0) + (k.achieved_term2 || 0);
               return <tr key={k.id}><td>{k.name}</td><td>{k.target ?? '—'}</td><td>{k.achieved_term1 ?? '—'}</td><td>{k.achieved_term2 ?? '—'}</td>
-                <td>{k.target ? pct((got / k.target) * 100) : '—'}</td></tr>; })}</tbody></table>
+                <td>{k.target ? pct((got / k.target) * 100) : '—'}</td><td>{profile.role === 'admin' && <button onClick={() => deleteKpi(k)}>حذف</button>}</td></tr>; })}</tbody></table>
           </section>
         </>}
       </>}
