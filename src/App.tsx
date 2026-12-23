@@ -4,7 +4,7 @@ import { COMPETENCIES } from './items';
 
 type Role = 'admin' | 'general_manager' | 'manager' | 'wakil';
 interface Profile { id: string; email: string; full_name: string; requested_role: string; role: Role; status: string; stage: string; section: string; }
-interface EvalRow { id: string; wakil_id: string; evaluator_id: string; kind: string; term: number; year: string; scores: number[]; notes: string; status: string; }
+interface EvalRow { id: string; wakil_id: string; evaluator_id: string; kind: string; term: number; year: string; scores: number[]; notes: string; status: string; evidences?: { text?: string; file?: string; name?: string }[]; }
 interface Kpi { id: string; wakil_id: string; year: string; name: string; target: number | null; achieved_term1: number | null; achieved_term2: number | null; }
 const STAGES = ['رياض أطفال', 'ابتدائي', 'متوسط', 'ثانوي'];
 const SECTIONS = ['أهلي بنين', 'أهلي بنات', 'عالمي بنين', 'عالمي بنات'];
@@ -36,6 +36,7 @@ export default function App() {
   const [targetWakil, setTargetWakil] = useState('');
   const [scores, setScores] = useState<number[]>(Array(36).fill(0));
   const [notes, setNotes] = useState('');
+  const [evidences, setEvidences] = useState<{ text?: string; file?: string; name?: string }[]>(Array(36).fill(null).map(() => ({})));
   const [myResult, setMyResult] = useState<any>(null);
   const [kpiForm, setKpiForm] = useState({ name: '', target: '', a1: '', a2: '' });
   const [fStage, setFStage] = useState('الكل');
@@ -101,15 +102,32 @@ export default function App() {
     if (!supabase || !profile) return;
     const wakilId = kind === 'self' ? profile.id : targetWakil;
     if (!wakilId) { setMsg('اختر الوكيل أولًا'); return; }
+    if (kind === 'manager' && !evalOf(wakilId, 'self')) { setMsg('لا يمكن تقييم الوكيل قبل أن يدخل تقييمه الذاتي أولًا'); return; }
     if (scores.some((s) => !s)) { setMsg('قيّم البنود الـ36 كلها قبل الحفظ'); return; }
     const { error } = await supabase.from('evaluations').upsert({
-      wakil_id: wakilId, evaluator_id: profile.id, kind, term, year, scores, notes, status,
+      wakil_id: wakilId, evaluator_id: profile.id, kind, term, year, scores, notes, evidences, status,
       updated_at: new Date().toISOString(),
     }, { onConflict: 'wakil_id,evaluator_id,kind,term,year' });
     setMsg(error ? error.message : 'تم حفظ التقييم');
     if (!error) loadAll(profile.id);
   }
 
+
+  async function uploadEvidence(i: number, file: File) {
+    if (!supabase || !profile) return;
+    const ext = file.name.split('.').pop() || 'bin';
+    const path = `${profile.id}/${year.replace('/', '-')}-t${term}-item${i + 1}-${Date.now()}.${ext}`;
+    const { error } = await supabase.storage.from('evidence').upload(path, file, { upsert: true });
+    if (error) { setMsg('تعذر رفع الشاهد: ' + error.message); return; }
+    const ev = [...evidences]; ev[i] = { ...ev[i], file: path, name: file.name }; setEvidences(ev);
+    setMsg('رُفع شاهد البند ' + (i + 1));
+  }
+  async function openEvidence(path: string) {
+    if (!supabase) return;
+    const { data, error } = await supabase.storage.from('evidence').createSignedUrl(path, 3600);
+    if (error || !data) { setMsg('تعذر فتح ملف الشاهد'); return; }
+    window.open(data.signedUrl, '_blank');
+  }
   async function adminUpdate(p: Profile, patch: Partial<Profile>) {
     if (!supabase || !profile) return;
     const { error } = await supabase.from('profiles').update(patch).eq('id', p.id);
@@ -241,7 +259,12 @@ export default function App() {
             <div className="item" key={i}><span>{i + 1}. {item}</span>
               <span className="scale">{[1, 2, 3, 4, 5].map((v) => (
                 <button key={v} className={scores[i] === v ? 'on' : ''} onClick={() => { const s = [...scores]; s[i] = v; setScores(s); }}>{v}</button>))}
-              </span></div>); })}
+              </span>
+              {kind === 'manager' && <span className="evrow">
+                <input placeholder="شاهد كتابي (اختياري)" value={evidences[i]?.text || ''} onChange={(e) => { const ev = [...evidences]; ev[i] = { ...ev[i], text: e.target.value }; setEvidences(ev); }} />
+                <label className="evfile">رفع ملف شاهد<input type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadEvidence(i, f); }} /></label>
+                {evidences[i]?.file && <button type="button" onClick={() => openEvidence(evidences[i].file!)}>{evidences[i].name || 'عرض الشاهد'}</button>}
+              </span>}</div>); })}
         </div>))}
       <textarea placeholder="ملاحظات / شواهد" value={notes} onChange={(e) => setNotes(e.target.value)} />
       <div className="row">
@@ -342,12 +365,17 @@ export default function App() {
             {targetWakil && <span className="msg">النتيجة النهائية المرجحة: {pct(finalOf(targetWakil))} (ذاتي 5% + مدير 95%) — الفصل {term === 1 ? 'الأول' : 'الثاني'} {year}</span>}
           </div>
           {targetWakil && (() => { let i = -1; const s = evalOf(targetWakil, 'self'); const m = evalOf(targetWakil, 'manager'); return (
-            <table><thead><tr><th>#</th><th>البند</th><th>الذاتي</th><th>المدير</th></tr></thead><tbody>
+            <table><thead><tr><th>#</th><th>البند</th><th>الذاتي</th><th>المدير</th><th>الشواهد</th></tr></thead><tbody>
               {COMPETENCIES.map((c) => (<>
-                <tr key={c.competency}><td colSpan={4} style={{ background: '#ddebf7', fontWeight: 800, color: '#004d9f', textAlign: 'right' }}>{c.category} — {c.competency}</td></tr>
+                <tr key={c.competency}><td colSpan={5} style={{ background: '#ddebf7', fontWeight: 800, color: '#004d9f', textAlign: 'right' }}>{c.category} — {c.competency}</td></tr>
                 {c.items.map((item) => { i++; const k = i; return (
                   <tr key={k}><td>{k + 1}</td><td style={{ textAlign: 'right' }}>{item}</td>
-                  <td>{s?.scores[k] || '—'}</td><td><b>{m?.scores[k] || '—'}</b></td></tr>); })}
+                  <td>{s?.scores[k] || '—'}</td><td><b>{m?.scores[k] || '—'}</b></td>
+                  <td style={{ textAlign: 'right', fontSize: 13 }}>
+                    {m?.evidences?.[k]?.text && <div>{m.evidences[k].text}</div>}
+                    {m?.evidences?.[k]?.file && <button onClick={() => openEvidence(m.evidences![k].file!)}>ملف الشاهد</button>}
+                    {!m?.evidences?.[k]?.text && !m?.evidences?.[k]?.file && '—'}
+                  </td></tr>); })}
               </>))}
             </tbody></table>); })()}
         </section>
