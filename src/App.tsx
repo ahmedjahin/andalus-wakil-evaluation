@@ -142,12 +142,12 @@ export default function App() {
     pending: profiles.filter((p) => p.status === 'pending').length,
   }), [profiles, evals, term, year]);
 
-  if (!isConfigured) return <div className="wrap"><h1>منصة تقييم الوكلاء</h1><p>المنصة غير مربوطة بقاعدة البيانات بعد (VITE_SUPABASE_URL / ANON_KEY).</p></div>;
+  if (!isConfigured) return <div className="wrap"><h1>منصة التقييم - وثيقة الأداء</h1><p>المنصة غير مربوطة بقاعدة البيانات بعد (VITE_SUPABASE_URL / ANON_KEY).</p></div>;
 
   if (!user) return (
     <div className="wrap center">
       <img src="/logo.png" alt="الأندلس" className="logo" />
-      <h1>منصة تقييم الوكلاء - وثيقة الأداء</h1>
+      <h1>منصة التقييم - وثيقة الأداء</h1>
       <div className="tabs">
         <button className={mode === 'login' ? 'on' : ''} onClick={() => setMode('login')}>تسجيل الدخول</button>
         <button className={mode === 'signup' ? 'on' : ''} onClick={() => setMode('signup')}>حساب جديد</button>
@@ -201,7 +201,7 @@ export default function App() {
     <div className="wrap">
       <header>
         <img src="/logo.png" alt="الأندلس" className="logo-sm" />
-        <div><h1>منصة تقييم الوكلاء - وثيقة الأداء</h1>
+        <div><h1>منصة التقييم - وثيقة الأداء</h1>
           <p>{profile.full_name || profile.email} — {ROLE_AR[profile.role]}{profile.stage ? ` | ${profile.stage} | ${profile.section}` : ''}</p></div>
         <button onClick={() => supabase?.auth.signOut()}>خروج</button>
       </header>
