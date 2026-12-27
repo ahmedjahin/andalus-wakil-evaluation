@@ -4,7 +4,7 @@ import { COMPETENCIES } from './items';
 
 type Role = 'admin' | 'general_manager' | 'manager' | 'wakil';
 interface Profile { id: string; email: string; full_name: string; requested_role: string; role: Role; status: string; stage: string; section: string; }
-interface EvalRow { id: string; wakil_id: string; evaluator_id: string; kind: string; term: number; year: string; scores: number[]; notes: string; status: string; evidences?: { text?: string; file?: string; name?: string }[]; results_visible?: boolean; }
+interface EvalRow { id: string; wakil_id: string; evaluator_id: string; kind: string; term: number; year: string; scores: number[]; notes: string; status: string; evidences?: { text?: string; file?: string; name?: string }[]; }
 interface Kpi { id: string; wakil_id: string; year: string; name: string; target: number | null; achieved_term1: number | null; achieved_term2: number | null; }
 const STAGES = ['رياض أطفال', 'ابتدائي', 'متوسط', 'ثانوي'];
 const SECTIONS = ['أهلي بنين', 'أهلي بنات', 'عالمي بنين', 'عالمي بنات'];
@@ -37,7 +37,6 @@ export default function App() {
   const [scores, setScores] = useState<number[]>(Array(36).fill(0));
   const [notes, setNotes] = useState('');
   const [evidences, setEvidences] = useState<{ text?: string; file?: string; name?: string }[]>(Array(36).fill(null).map(() => ({})));
-  const [myResult, setMyResult] = useState<any>(null);
   const [kpiForm, setKpiForm] = useState({ name: '', target: '', a1: '', a2: '' });
   const [fStage, setFStage] = useState('الكل');
   const [fSection, setFSection] = useState('الكل');
@@ -54,8 +53,7 @@ export default function App() {
       supabase.from('kpis').select('*'),
     ]);
     setProfiles((ps || []) as Profile[]); setEvals((es || []) as EvalRow[]); setKpis((ks || []) as Kpi[]);
-    const { data: r } = await supabase.rpc('my_final_result', { p_term: term, p_year: year });
-    setMyResult(Array.isArray(r) ? r[0] : r);
+    // الوكيل لا يرى تقييم المدير ولا النتيجة النهائية: لا يُستدعى أي RPC للنتيجة.
   }
   useEffect(() => {
     if (!supabase) return;
@@ -133,13 +131,7 @@ export default function App() {
     const { error } = await supabase.from('profiles').update(patch).eq('id', p.id);
     setMsg(error ? error.message : 'تم التحديث'); loadAll(profile.id);
   }
-  const canSeeResult = (wakilId: string) => profile?.role !== 'manager' || !!evalOf(wakilId, 'manager')?.results_visible;
-  async function toggleResultsVisible(ev: EvalRow) {
-    if (!supabase || !profile) return;
-    const { error } = await supabase.from('evaluations').update({ results_visible: !ev.results_visible }).eq('id', ev.id);
-    setMsg(error ? error.message : (!ev.results_visible ? 'أصبحت النتيجة ظاهرة لمدير المرحلة' : 'حُجبت النتيجة عن مدير المرحلة'));
-    loadAll(profile.id);
-  }
+  // النتيجة تظهر فورًا لمدير المرحلة (في نطاقه) والمدير العام والأدمن فقط؛ الوكيل لا يراها أبدًا.
   async function approveEval(ev: EvalRow) {
     if (!supabase || !profile) return;
     await supabase.from('evaluations').update({ status: 'approved' }).eq('id', ev.id); loadAll(profile.id);
@@ -159,7 +151,7 @@ export default function App() {
   function exportPDF() {
     const list = filteredWakils.filter((w) => fDone === 'الكل' || (fDone === 'مكتمل' ? (evalOf(w.id,'self') && evalOf(w.id,'manager')) : !(evalOf(w.id,'self') && evalOf(w.id,'manager'))));
     const rows = list.map((w, i) => { const s = evalOf(w.id, 'self'); const m = evalOf(w.id, 'manager');
-      const f = canSeeResult(w.id) ? finalOf(w.id) : null;
+      const f = finalOf(w.id);
       return `<tr><td>${i+1}</td><td style="text-align:right;font-weight:700">${w.full_name || w.email}</td><td>${w.stage}</td><td>${w.section}</td>` +
       `<td>${s ? avg(s.scores.filter(Boolean))?.toFixed(2) : '—'}</td><td>${m ? avg(m.scores.filter(Boolean))?.toFixed(2) : '—'}</td>` +
       `<td style="font-weight:800;color:#0f2771">${f !== null ? f.toFixed(1) + '%' : '—'}</td>` +
@@ -209,7 +201,7 @@ export default function App() {
       rows.push([w.full_name || w.email, w.stage, w.section, String(term), year,
         s ? String(avg(s.scores.filter(Boolean))?.toFixed(2)) : '',
         m ? String(avg(m.scores.filter(Boolean))?.toFixed(2)) : '',
-        (canSeeResult(w.id) ? finalOf(w.id)?.toFixed(1) : '') || '']);
+        finalOf(w.id)?.toFixed(1) || '']);
     });
     const blob = new Blob(['\ufeff' + rows.map((r) => r.join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'نتائج-تقييم-الوكلاء.csv'; a.click();
@@ -335,10 +327,9 @@ export default function App() {
             <td>{w.full_name || w.email}</td><td>{w.stage}</td><td>{w.section}</td>
             <td>{s ? avg(s.scores.filter(Boolean))?.toFixed(2) : '—'}</td>
             <td>{m ? avg(m.scores.filter(Boolean))?.toFixed(2) + (m.status === 'approved' ? ' ✓' : '') : '—'}</td>
-            <td><b>{canSeeResult(w.id) ? pct(finalOf(w.id)) : 'محجوبة'}</b></td>
+            <td><b>{pct(finalOf(w.id))}</b></td>
             <td className="row">{profile.role !== 'general_manager' && <button onClick={() => { setTargetWakil(w.id); const ev = evalOf(w.id, 'manager'); setScores(ev ? [...ev.scores] : Array(36).fill(0)); setNotes(ev?.notes || ''); }}>تقييم</button>}
             {profile.role === 'admin' && m && m.status !== 'approved' && <button onClick={() => approveEval(m)}>اعتماد</button>}
-            {profile.role === 'admin' && m && <button onClick={() => toggleResultsVisible(m)}>{m.results_visible ? 'حجب النتيجة عن المدير' : 'عرض النتيجة للمدير'}</button>}
             {profile.role === 'admin' && s && <button onClick={() => deleteEval(s, 'التقييم الذاتي لـ' + (w.full_name || w.email))}>حذف الذاتي</button>}
             {profile.role === 'admin' && m && <button onClick={() => deleteEval(m, 'تقييم المدير لـ' + (w.full_name || w.email))}>حذف المدير</button>}</td></tr>; })}</tbody></table>
         </section>
@@ -390,10 +381,11 @@ export default function App() {
       )}
 
       {profile.role === 'wakil' && <>
-        <section className="card"><h2><Icon d={P.award} />نتيجتي</h2>
-          <p>متوسط تقييمي الذاتي: {myResult?.self_avg ? Number(myResult.self_avg).toFixed(2) : 'لم يُدخل بعد'}</p>
-          <p>تقييم المدير: {myResult?.manager_done ? (myResult.approved ? 'تم واعتُمد' : 'تم وبانتظار الاعتماد') : 'لم يتم بعد'}</p>
-          <p className="big">النتيجة النهائية المرجحة: {myResult?.final_percent ? pct(Number(myResult.final_percent)) : 'تظهر بعد اعتماد تقييم المدير'}</p>
+        <section className="card"><h2><Icon d={P.award} />تقييمي الذاتي</h2>
+          {(() => { const s = evalOf(profile.id, 'self'); return s
+            ? <p className="big">تم إرسال تقييمك الذاتي للفصل {term === 1 ? 'الأول' : 'الثاني'} {year}.</p>
+            : <p className="big">لم تُدخل تقييمك الذاتي بعد لهذا الفصل.</p>; })()}
+          <p>النتيجة النهائية لا تُعرض في حساب الوكيل.</p>
           <h3>مؤشرات أدائي</h3>
           <table><thead><tr><th>المؤشر</th><th>المستهدف</th><th>فصل أول</th><th>فصل ثانٍ</th><th>النسبة</th></tr></thead>
           <tbody>{kpis.filter((k) => k.wakil_id === profile.id && k.year === year).map((k) => {
