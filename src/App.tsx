@@ -32,7 +32,10 @@ export default function App() {
   const [term, setTerm] = useState(1);
   const [year, setYear] = useState('2026/2027');
   const [form, setForm] = useState({ email: '', password: '', name: '', requested: 'wakil', stage: STAGES[1], section: SECTIONS[0] });
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const [mode, setMode] = useState<'login' | 'signup' | 'forgot'>('login');
+  const [recovery, setRecovery] = useState(() => /[?&#]type=recovery\b/.test(window.location.hash + window.location.search));
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [targetWakil, setTargetWakil] = useState('');
   const [scores, setScores] = useState<number[]>(Array(36).fill(0));
   const [notes, setNotes] = useState('');
@@ -58,7 +61,10 @@ export default function App() {
   useEffect(() => {
     if (!supabase) return;
     supabase.auth.getSession().then(({ data }) => { setUser(data.session?.user || null); if (data.session?.user) loadAll(data.session.user.id); });
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => { setUser(s?.user || null); if (s?.user) loadAll(s.user.id); });
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      if (event === 'PASSWORD_RECOVERY') setRecovery(true);
+      setUser(s?.user || null); if (s?.user) loadAll(s.user.id);
+    });
     return () => sub.subscription.unsubscribe();
   }, []);
   useEffect(() => { if (user) loadAll(user.id); }, [term, year]);
@@ -94,6 +100,29 @@ export default function App() {
         setMsg(pe ? pe.message : 'تم إنشاء الحساب وهو بانتظار تفعيل الأدمن. أكّد بريدك إن وصلتك رسالة تأكيد.');
       } else setMsg('تم التسجيل، أكّد بريدك ثم سجّل الدخول.');
     }
+  }
+
+  async function forgotPassword(e: React.FormEvent) {
+    e.preventDefault(); if (!supabase) return; setMsg('');
+    const { error } = await supabase.auth.resetPasswordForEmail(form.email.trim(), {
+      redirectTo: window.location.origin + window.location.pathname,
+    });
+    setMsg(error
+      ? 'تعذر إرسال رابط الاستعادة: ' + error.message
+      : 'إذا كان هذا البريد مسجلًا في المنصة، سيصلك رابط لتعيين كلمة سر جديدة. افتح الرابط من بريدك ثم اكتب كلمة السر الجديدة هنا.');
+  }
+
+  async function setRecoveredPassword(e: React.FormEvent) {
+    e.preventDefault(); if (!supabase) return; setMsg('');
+    if (newPassword.length < 6) { setMsg('كلمة السر الجديدة يجب أن تكون 6 أحرف على الأقل.'); return; }
+    if (newPassword !== confirmPassword) { setMsg('كلمتا السر غير متطابقتين.'); return; }
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) { setMsg('تعذر تعيين كلمة السر: ' + error.message); return; }
+    setNewPassword(''); setConfirmPassword(''); setRecovery(false); setMode('login');
+    window.history.replaceState(null, '', window.location.pathname);
+    setMsg('تم تعيين كلمة السر الجديدة بنجاح، ويمكنك الدخول بها الآن.');
+    const { data } = await supabase.auth.getSession();
+    if (data.session?.user) { setUser(data.session.user); loadAll(data.session.user.id); }
   }
 
   async function saveEval(kind: 'self' | 'manager', status: string) {
@@ -216,15 +245,32 @@ export default function App() {
 
   if (!isConfigured) return <div className="wrap"><h1>منصة التقييم - وثيقة الأداء</h1><p>المنصة غير مربوطة بقاعدة البيانات بعد (VITE_SUPABASE_URL / ANON_KEY).</p></div>;
 
+  if (recovery) return (
+    <div className="wrap center">
+      <img src="/logo.png" alt="الأندلس" className="logo" />
+      <h1>منصة التقييم - وثيقة الأداء</h1>
+      <form onSubmit={setRecoveredPassword} className="card form">
+        <h2>تعيين كلمة سر جديدة</h2>
+        <input type="password" placeholder="كلمة السر الجديدة" required minLength={6} autoComplete="new-password"
+          value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+        <input type="password" placeholder="تأكيد كلمة السر الجديدة" required minLength={6} autoComplete="new-password"
+          value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
+        <button className="primary">حفظ كلمة السر الجديدة</button>
+        {msg && <p className="msg">{msg}</p>}
+      </form>
+    </div>
+  );
+
   if (!user) return (
     <div className="wrap center">
       <img src="/logo.png" alt="الأندلس" className="logo" />
       <h1>منصة التقييم - وثيقة الأداء</h1>
       <div className="tabs">
-        <button className={mode === 'login' ? 'on' : ''} onClick={() => setMode('login')}>تسجيل الدخول</button>
-        <button className={mode === 'signup' ? 'on' : ''} onClick={() => setMode('signup')}>حساب جديد</button>
+        <button className={mode === 'login' ? 'on' : ''} onClick={() => { setMode('login'); setMsg(''); }}>تسجيل الدخول</button>
+        <button className={mode === 'signup' ? 'on' : ''} onClick={() => { setMode('signup'); setMsg(''); }}>حساب جديد</button>
       </div>
-      <form onSubmit={auth} className="card form">
+      <form onSubmit={mode === 'forgot' ? forgotPassword : auth} className="card form">
+        {mode === 'forgot' && <p>اكتب بريدك المسجل في المنصة وسنرسل لك رابطًا لتعيين كلمة سر جديدة.</p>}
         {mode === 'signup' && <>
           <input placeholder="الاسم الكامل" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           <select value={form.requested} onChange={(e) => setForm({ ...form, requested: e.target.value })}>
@@ -233,9 +279,11 @@ export default function App() {
           <select value={form.stage} onChange={(e) => setForm({ ...form, stage: e.target.value })}>{STAGES.map((s) => <option key={s}>{s}</option>)}</select>
           <select value={form.section} onChange={(e) => setForm({ ...form, section: e.target.value })}>{SECTIONS.map((s) => <option key={s}>{s}</option>)}</select>
         </>}
-        <input type="email" placeholder="البريد الإلكتروني" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-        <input type="password" placeholder="كلمة المرور" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-        <button className="primary">{mode === 'login' ? 'دخول' : 'إنشاء الحساب'}</button>
+        <input type="email" placeholder="البريد الإلكتروني" required autoComplete="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+        {mode !== 'forgot' && <input type="password" placeholder="كلمة المرور" required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />}
+        <button className="primary">{mode === 'login' ? 'دخول' : mode === 'signup' ? 'إنشاء الحساب' : 'إرسال رابط الاستعادة'}</button>
+        {mode === 'login' && <button type="button" onClick={() => { setMode('forgot'); setMsg(''); }}>نسيت كلمة السر؟</button>}
+        {mode === 'forgot' && <button type="button" onClick={() => { setMode('login'); setMsg(''); }}>رجوع لتسجيل الدخول</button>}
         {msg && <p className="msg">{msg}</p>}
       </form>
     </div>
